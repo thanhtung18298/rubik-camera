@@ -13,9 +13,10 @@ h1{font-size:18px;margin:4px 0}
 #msg{min-height:68px;display:flex;flex-direction:column;justify-content:center;gap:2px}
 #title{font-size:21px;font-weight:700}
 #sub{font-size:14px;color:#aab1bd}
-.view{position:relative;width:100%;aspect-ratio:1;max-height:56vh;margin:0 auto;border-radius:14px;overflow:hidden;background:#000}
+.view{position:relative;width:100%;aspect-ratio:1;max-height:56vh;max-width:56vh;margin:0 auto;border-radius:14px;overflow:hidden;background:#000}
 video,#ov{position:absolute;inset:0;width:100%;height:100%}
 video{object-fit:cover}
+.mirror video,.mirror #ov{transform:scaleX(-1)}
 .row{display:flex;gap:8px;margin-top:10px}
 button{flex:1;font:600 16px system-ui,sans-serif;padding:14px 8px;border:0;border-radius:12px;background:#2a2f39;color:#fff}
 button.main{background:#2f6fed;flex:2}
@@ -33,7 +34,7 @@ button:disabled{opacity:.35}
 <body>
 <div class="wrap">
 <h1>Rubik Camera</h1>
-<div id="msg" aria-live="polite"><div id="title">Giải Rubik bằng camera</div><div id="sub">Quét 6 mặt, rồi xoay theo mũi tên.</div></div>
+<div id="msg" aria-live="polite"><div id="title">Giải Rubik bằng camera</div><div id="sub">Đưa khối trước camera, xoay theo mũi tên.</div></div>
 <div class="view" id="view" hidden><video id="video" playsinline muted autoplay></video><canvas id="ov" width="600" height="600"></canvas></div>
 <div id="net" hidden></div>
 <canvas id="mini" width="480" height="430" hidden></canvas>
@@ -2109,16 +2110,16 @@ const FACES="URFDLB";
 const HEX={U:"#ffd60a",R:"#ff7a00",F:"#14b85a",D:"#f4f4f4",L:"#e0242f",B:"#1666d9"};
 const NAME={U:"VÀNG",R:"CAM",F:"XANH LÁ",D:"TRẮNG",L:"ĐỎ",B:"XANH DƯƠNG"};
 const SCAN=[
- {f:"F",t:"Mặt XANH LÁ vào camera",s:"Tâm VÀNG ở phía trên."},
- {f:"R",t:"Mặt CAM vào camera",s:"Vàng vẫn ở trên: xoay cả khối sang trái 1 mặt."},
- {f:"B",t:"Mặt XANH DƯƠNG vào camera",s:"Vàng vẫn ở trên: xoay cả khối sang trái tiếp."},
- {f:"L",t:"Mặt ĐỎ vào camera",s:"Vàng vẫn ở trên: xoay cả khối sang trái tiếp."},
- {f:"U",t:"Mặt VÀNG vào camera",s:"Cạnh XANH LÁ nằm phía dưới."},
- {f:"D",t:"Mặt TRẮNG vào camera",s:"Cạnh XANH LÁ nằm phía trên."}];
+ {f:"F",t:"XANH LÁ",s:"Giữ VÀNG ở trên."},
+ {f:"R",t:"CAM",s:"Xoay ngang cả khối, vàng vẫn ở trên."},
+ {f:"B",t:"XANH DƯƠNG",s:"Xoay ngang cả khối, vàng vẫn ở trên."},
+ {f:"L",t:"ĐỎ",s:"Xoay ngang cả khối, vàng vẫn ở trên."},
+ {f:"U",t:"VÀNG",s:"Mặt xanh lá quay xuống dưới."},
+ {f:"D",t:"TRẮNG",s:"Mặt xanh lá quay lên trên."}];
 const video=$("video"),ov=$("ov"),ox=ov.getContext("2d");
 const grab=document.createElement("canvas");grab.width=grab.height=300;
 const gx=grab.getContext("2d",{willReadFrequently:true});
-let mode="idle",stream=null,facing="environment",step=0,live=[],samples={},facelets="",refs=null;
+let mode="idle",stream=null,facing="user",selfie=true,prev=null,stable=0,last="",step=0,live=[],samples={},facelets="",refs=null;
 let moves=[],states=[],pos=0,hits=0,solverReady=false,worker=null,pending=null;
 
 /* ---------- màu ---------- */
@@ -2248,7 +2249,14 @@ const WORDS={
  D:["Tầng ĐÁY gạt sang PHẢI","D"],"D'":["Tầng ĐÁY gạt sang TRÁI","D'"],
  F:["Mặt TRƯỚC vặn THUẬN","F (theo kim đồng hồ)"],"F'":["Mặt TRƯỚC vặn NGƯỢC","F' (ngược kim đồng hồ)"],
  B:["Lớp SAU: hàng trên gạt sang TRÁI","B"],"B'":["Lớp SAU: hàng trên gạt sang PHẢI","B'"]};
+/* camera trước: tên bước theo góc nhìn người cầm (đứng sau mặt camera thấy) */
+const WORDS_S={
+ R:"Cột TRÁI đẩy LÊN","R'":"Cột TRÁI kéo XUỐNG",L:"Cột PHẢI kéo XUỐNG","L'":"Cột PHẢI đẩy LÊN",
+ U:"Tầng TRÊN gạt sang PHẢI","U'":"Tầng TRÊN gạt sang TRÁI",D:"Tầng ĐÁY gạt sang TRÁI","D'":"Tầng ĐÁY gạt sang PHẢI",
+ F:"Mặt phía MÀN HÌNH vặn NGƯỢC","F'":"Mặt phía MÀN HÌNH vặn THUẬN",
+ B:"Mặt phía BẠN vặn THUẬN","B'":"Mặt phía BẠN vặn NGƯỢC"};
 function words(m){
+ if(selfie){const t=m[1]==="2"?WORDS_S[m[0]]+" × 2":WORDS_S[m];return[t,m]}
  if(m[1]==="2"){const w=WORDS[m[0]];return[w[0]+" × 2",m]}
  return WORDS[m];
 }
@@ -2266,6 +2274,7 @@ function arrow(x,c,w){
  }
  x.restore();
 }
+function label(t,x,y){ox.save();ox.translate(x,y);if(selfie)ox.scale(-1,1);ox.textAlign="center";ox.fillText(t,0,0);ox.restore()}
 function drawOverlay(){
  ox.clearRect(0,0,600,600);
  const g=600*G0,s=600*GS,c=s/3;
@@ -2275,6 +2284,7 @@ function drawOverlay(){
   ox.fillStyle=HEX[live[i]];ox.strokeStyle="#000";ox.lineWidth=2;
   ox.beginPath();ox.arc(g+(i%3+.18)*c,g+(Math.floor(i/3)+.18)*c,13,0,7);ox.fill();ox.stroke();
  }
+ if(mode==="scan"&&stable){ox.fillStyle="#2f6fed";ox.fillRect(g,g+s+14,s*Math.min(1,stable/NEED),14)}
  if(mode!=="guide"||pos>=moves.length)return;
  const m=moves[pos],f=m[0],inv=m[1]==="'",at=(col,row)=>[g+(col+.5)*c,g+(row+.5)*c];
  let path=null;
@@ -2282,12 +2292,13 @@ function drawOverlay(){
  else if(f==="U"||f==="D"){const row=f==="U"?0:2,left=(f==="U")!==inv;path=left?[at(2,row),at(0,row)]:[at(0,row),at(2,row)]}
  else if(f==="F"){path=[];for(let k=0;k<=24;k++){const a=-2.3+4.6*k/24-Math.PI/2+1.57*0;const t=inv?-a-Math.PI:a;path.push([300+Math.cos(t)*c,300+Math.sin(t)*c])}}
  if(path)arrow(ox,path,18);
- else{ox.fillStyle="rgba(0,0,0,.7)";ox.fillRect(g,268,s,64);ox.fillStyle="#fff";ox.font="700 30px system-ui";ox.textAlign="center";ox.fillText("LỚP SAU: xem hình dưới",300,310)}
- if(m[1]==="2"){ox.fillStyle="#2f6fed";ox.beginPath();ox.arc(530,70,48,0,7);ox.fill();ox.fillStyle="#fff";ox.font="800 44px system-ui";ox.textAlign="center";ox.fillText("×2",530,86)}
+ else{ox.fillStyle="rgba(0,0,0,.7)";ox.fillRect(g,268,s,64);ox.fillStyle="#fff";ox.font="700 30px system-ui";label(selfie?"MẶT PHÍA BẠN: xem hình dưới":"LỚP SAU: xem hình dưới",300,310)}
+ if(m[1]==="2"){ox.fillStyle="#2f6fed";ox.beginPath();ox.arc(selfie?70:530,70,48,0,7);ox.fill();ox.fillStyle="#fff";ox.font="800 44px system-ui";label("×2",selfie?70:530,86)}
 }
 function drawMini(){
  const cv=$("mini"),x=cv.getContext("2d");x.clearRect(0,0,480,430);
  const s=states[pos]||facelets,m=moves[pos];
+ cv.style.transform=selfie?"scaleX(-1)":"";
  const view=v=>rot(rot(v,1,-0.6),0,0.5);
  const pr=v=>{const q=view(v);return[240+q[0]*84,215-q[1]*84]};
  STK.forEach((st,i)=>{
@@ -2330,23 +2341,32 @@ async function openCamera(){
  if(stream)stream.getTracks().forEach(t=>t.stop());
  stream=await navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:facing},width:{ideal:1280},height:{ideal:720}},audio:false});
  video.srcObject=stream;await video.play().catch(()=>{});
+ selfie=stream.getVideoTracks()[0].getSettings().facingMode!=="environment";
+ $("view").classList.toggle("mirror",selfie);
 }
 async function start(){
  try{await openCamera()}catch(e){say("Không mở được camera","Hãy mở trang này bằng Chrome trên điện thoại (không mở trong app Claude) và cho phép camera.");return}
  startScan();
 }
-function startScan(){mode="scan";step=0;samples={};moves=[];states=[];pos=0;$("list").textContent="";scanStep()}
+function startScan(){mode="scan";last="";step=0;samples={};moves=[];states=[];pos=0;$("list").textContent="";scanStep()}
 function scanStep(){
- const s=SCAN[step];show(true,false,false);say((step+1)+"/6 · "+s.t,s.s);
- buttons([["Lùi",()=>{if(step){step--;scanStep()}}],["Chụp mặt này",capture,true,"shot"],["Đổi cam",()=>{facing=facing==="environment"?"user":"environment";openCamera().catch(()=>{})}]]);
+ const c=SCAN[step];stable=0;prev=null;show(true,false,false);
+ say((step+1)+"/6 · Đưa mặt "+c.t+" vào khung",c.s);
+ buttons([["Lùi",()=>{if(step){step--;delete samples[SCAN[step].f];last="";scanStep()}}],
+  [facing==="user"?"Dùng cam sau":"Dùng cam trước",()=>{facing=facing==="user"?"environment":"user";openCamera().then(startScan).catch(()=>{})}]]);
 }
-function capture(){
- const p=sample();if(!p)return;
- const want=SCAN[step].f,got=roughColor(p[4]);
- const twin={R:"L",L:"R",U:"R",D:""};
- if(got!==want&&twin[want]!==got&&!(want==="R"&&got==="U")){say("Tâm giống "+NAME[got]+", cần "+NAME[want],"Xoay đúng mặt rồi chụp lại, tránh lóa đèn.");return}
- samples[want]=p;step++;
- if(navigator.vibrate)navigator.vibrate(60);
+const NEED=6; /* số khung hình đứng yên trước khi tự nhận (~0,9 giây) */
+function scanFrame(p){
+ const want=SCAN[step].f,got=live[4],twin={R:"L",L:"R",U:"R"};
+ const centerOK=got===want||twin[want]===got||(want==="R"&&got==="U");
+ const still=prev&&p.every((c,i)=>Math.abs(c[0]-prev[i][0])+Math.abs(c[1]-prev[i][1])+Math.abs(c[2]-prev[i][2])<45);
+ prev=p;
+ /* đủ màu rõ (không phải nền tối) và khác mặt vừa nhận */
+ const clear=p.every(c=>Math.max(...c)>60),fresh=live.join("")!==last;
+ stable=centerOK&&still&&clear&&fresh?stable+1:0;
+ if(stable<NEED)return;
+ samples[want]=p;last=live.join("");step++;
+ if(navigator.vibrate)navigator.vibrate(80);
  if(step<6)scanStep();else{facelets=classify();review()}
 }
 function review(){
@@ -2377,7 +2397,7 @@ function guide(){
  $("list").innerHTML=moves.map((m,i)=>i===pos?"<em>"+m+"</em>":m).join(" ");
  if(pos>=moves.length){say("🎉 Xong!",moves.length?"Giải trong "+moves.length+" bước.":"Khối đã giải sẵn.");buttons([["Lùi",()=>go(-1)],["Quét khối mới",startScan,true]]);return}
  const w=words(moves[pos]);
- say(w[0],"Bước "+(pos+1)+"/"+moves.length+" · "+w[1]+" · "+(canSee()?"Giữ lá ở trước, app tự nhận":"Xoay xong bấm Tiếp"));
+ say(w[0],"Bước "+(pos+1)+"/"+moves.length+" · "+w[1]+(selfie?" · theo màn hình":"")+" · "+(canSee()?"Giữ lá quay vào camera, app tự nhận":"Xoay xong bấm Tiếp"));
  buttons([["Lùi",()=>go(-1)],["Tiếp ›",()=>go(1),true,"next"],["Quét lại",startScan]]);
 }
 /* vòng lặp realtime */
@@ -2386,6 +2406,7 @@ setInterval(()=>{
  const p=sample();if(!p)return;
  if(mode==="guide"&&refs)live=p.map(c=>{const l=lab(c);let b="U",d=1e9;for(const f of FACES){const k=dist(l,refs[f]);if(k<d){d=k;b=f}}return b});
  else live=p.map(roughColor);
+ if(mode==="scan")scanFrame(p);
  if(mode==="guide"&&canSee()){
   const now=faceOf(states[pos],"F"),next=faceOf(states[pos+1],"F");
   const score=t=>live.filter((c,i)=>c===t[i]).length;
